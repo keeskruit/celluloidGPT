@@ -3,6 +3,8 @@
 from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+import polars as pl
+import math
 
 
 def _group_interactions(
@@ -181,4 +183,127 @@ def like_dislike_confusion(
         "micro_false_like_rate": float(micro_false_like_rate),
         "n_users": total_users,
         "n_interactions": total_interactions,
+    }
+
+
+def ranking_metrics_at_k(
+    predictions: pl.LazyFrame,
+    k: int = 10,
+) -> dict[str, float | int]:
+    """Calculate macro Precision@K, Recall@K and NDCG@K.
+
+    Only explicitly rated positive and negative test interactions
+    are included. Users need at least 2*K eligible interactions
+    and at least one relevant interaction.
+
+    Expected columns:
+        user_id, film_idx, rating, score
+    """
+    if k <= 0:
+        raise ValueError("k must be positive.")
+
+    relevant = (
+        predictions
+        .filter(
+            (pl.col("rating") >= 4.0)
+            | (pl.col("rating") <= 2.5)
+        )
+        .with_columns(
+            (pl.col("rating") >= 4.0)
+            .cast(pl.UInt8)
+            .alias("_relevant")
+        )
+        .with_columns(
+            pl.len().over("user_id").alias("_n_candidates"),
+            pl.col("_relevant")
+            .sum()
+            .over("user_id")
+            .alias("_n_relevant"),
+        )
+        .filter(
+            (pl.col("_n_candidates") >= 2 * k)
+            & (pl.col("_n_relevant") > 0)
+        )
+    )
+
+    # Deterministic ordering: score descending, film ID ascending
+    # to break ties.
+    ranked = (
+        relevant
+        .sort(
+            ["user_id", "score", "film_idx"],
+            descending=[False, True, False],
+        )
+        .with_columns(
+            pl.col("score")
+            .rank(method="ordinal", descending=True)
+            .over("user_id")
+            .alias("_rank")
+        )
+        .filter(pl.col("_rank") <= k)
+    )
+
+    # Calculate per-user hits and discounted cumulative gain.
+    per_user = (
+        ranked
+        .group_by("user_id")
+        .agg(
+            pl.col("_n_relevant").first(),
+            pl.col("_relevant").sum().alias("_hits"),
+            (
+                pl.col("_relevant")
+                / (pl.col("_rank") + 1).log(2)
+            ).sum().alias("_dcg"),
+        )
+    )
+
+    # Ideal DCG depends on how many relevant films each user has.
+    ideal_dcg = pl.DataFrame(
+        {
+            "_n_relevant": list(range(1, k + 1)),
+            "_idcg": [
+                sum(
+                    1 / math.log2(rank + 1)
+                    for rank in range(1, min(n, k) + 1)
+                )
+                for n in range(1, k + 1)
+            ],
+        }
+    ).lazy()
+
+    per_user = (
+        per_user
+        .join(ideal_dcg, on="_n_relevant", how="left")
+        .with_columns(
+            (pl.col("_hits") / k).alias("precision"),
+            (
+                pl.col("_hits") / pl.col("_n_relevant")
+            ).alias("recall"),
+            (pl.col("_dcg") / pl.col("_idcg")).alias("ndcg"),
+        )
+    )
+
+    result = (
+        per_user
+        .select(
+            pl.len().alias("evaluated_users"),
+            pl.col("precision").mean().alias("precision"),
+            pl.col("recall").mean().alias("recall"),
+            pl.col("ndcg").mean().alias("ndcg"),
+        )
+        .collect()
+    )
+
+    if result["evaluated_users"][0] == 0:
+        raise ValueError(
+            "No eligible users found. Check the rating thresholds "
+            "and candidate counts."
+        )
+
+    return {
+        "k": k,
+        "evaluated_users": result["evaluated_users"][0],
+        "precision": result["precision"][0],
+        "recall": result["recall"][0],
+        "ndcg": result["ndcg"][0],
     }

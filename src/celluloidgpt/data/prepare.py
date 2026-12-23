@@ -149,3 +149,111 @@ def prepare_personal_data(
     personal_df.write_parquet(out_path, compression="zstd")
     print(f"Saved encoded personal ratings to: {out_path}")
     return personal_df
+
+
+def prepare_bpr_triplets(
+    train_path: str | Path,
+    output_path: str | Path,
+    seed: int = 42,
+) -> Path:
+    """Generate one negative pairing for each eligible positive interaction.
+
+    A user is eligible if they have at least one positive and one negative
+    interaction. Negative films are cycled through when a user has more
+    positive than negative interactions.
+    """
+    train_path = Path(train_path).resolve()
+    output_path = Path(output_path).resolve()
+    if not train_path.is_file(): raise FileNotFoundError(train_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    temp_dir = output_path.parent / "duckdb_tmp"
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    train_sql = _sql_path(train_path)
+    output_sql = _sql_path(output_path)
+    temp_sql = _sql_path(temp_dir)
+
+    query = f"""
+        WITH positive_ranked AS (
+            SELECT
+                user_id,
+                film_idx AS positive_film_id,
+                ROW_NUMBER() OVER (
+                    PARTITION BY user_id
+                    ORDER BY
+                        hash(struct_pack(
+                            user_id := user_id,
+                            film_idx := film_idx,
+                            seed := {seed}
+                        )),
+                        film_idx
+                ) AS positive_rank
+            FROM read_parquet('{train_sql}')
+            WHERE rating >= 4.0
+        ),
+
+        negative_ranked AS (
+            SELECT
+                user_id,
+                film_idx AS negative_film_id,
+                ROW_NUMBER() OVER (
+                    PARTITION BY user_id
+                    ORDER BY
+                        hash(struct_pack(
+                            user_id := user_id,
+                            film_idx := film_idx,
+                            seed := {seed}
+                        )),
+                        film_idx
+                ) AS negative_rank,
+                COUNT(*) OVER (
+                    PARTITION BY user_id
+                ) AS n_negatives
+            FROM read_parquet('{train_sql}')
+            WHERE rating <= 2.5
+        ),
+
+        triplets AS (
+            SELECT
+                p.user_id,
+                p.positive_film_id,
+                n.negative_film_id
+            FROM positive_ranked AS p
+            INNER JOIN negative_ranked AS n
+                ON p.user_id = n.user_id
+                AND n.negative_rank =
+                    ((p.positive_rank - 1) % n.n_negatives) + 1
+        )
+
+        SELECT
+            user_id,
+            positive_film_id,
+            negative_film_id
+        FROM triplets
+        ORDER BY
+            hash(struct_pack(
+                user_id := user_id,
+                positive_film_id := positive_film_id,
+                negative_film_id := negative_film_id,
+                seed := {seed}
+            )),
+            user_id,
+            positive_film_id
+    """
+
+    connection = duckdb.connect()
+
+    try:
+        # Keep DuckDB's memory use below the machine's 16 GB RAM limit.
+        connection.execute("SET memory_limit = '10GB'")
+        connection.execute(f"SET temp_directory = '{temp_sql}'")
+        connection.execute(
+            f"""
+            COPY ({query})
+            TO '{output_sql}'
+            (FORMAT PARQUET, COMPRESSION ZSTD)
+            """
+        )
+    finally:
+        connection.close()
+    return output_path

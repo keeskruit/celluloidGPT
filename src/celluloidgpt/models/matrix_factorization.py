@@ -40,19 +40,22 @@ class MatrixFactorization(nn.Module):
         nn.init.zeros_(self.user_biases.weight)
         nn.init.zeros_(self.film_biases.weight)
 
-    def forward(
+    def score(
         self,
         user_ids: torch.Tensor,
         film_ids: torch.Tensor,
     ) -> torch.Tensor:
         """Predict ratings for user-film pairs."""
-
         user_vectors = self.user_embeddings(user_ids)
         film_vectors = self.film_embeddings(film_ids)
-
         user_bias = self.user_biases(user_ids).squeeze(-1)
         film_bias = self.film_biases(film_ids).squeeze(-1)
-
         interaction = (user_vectors * film_vectors).sum(dim=-1)
-
         return self.global_bias + user_bias + film_bias + interaction
+
+    def forward(
+        self,
+        user_ids: torch.Tensor,
+        film_ids: torch.Tensor,
+    ) -> torch.Tensor:
+        return self.score(user_ids, film_ids)
