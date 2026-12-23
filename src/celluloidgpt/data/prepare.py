@@ -43,25 +43,26 @@ def _shuffle_parquet(
         connection.close()
 
 
-def prepare_collaborative_data(
+def prepare_encoded_splits(
     train: pl.LazyFrame,
     validation: pl.LazyFrame,
     test: pl.LazyFrame,
-    output_dir: str | Path,
+    split_output_dir: str | Path,
+    mapping_output_dir: str | Path,
     shuffle_seed: int = 42,
 ) -> FilmEncoder:
     """Encode and persist collaborative filtering datasets."""
 
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    print(output_dir)
+    split_output_dir = Path(split_output_dir)
+    split_output_dir.mkdir(parents=True, exist_ok=True)
+    print(split_output_dir)
     encoder = FilmEncoder().fit(train)
-    encoder.mapping.write_parquet(output_dir / "film_mapping.parquet")      #type: ignore
+    encoder.mapping.write_parquet(mapping_output_dir / "film_mapping.parquet")      #type: ignore
 
 
     # Write training interactions to an intermediate Parquet file.
-    unsorted_train_path = output_dir / "_train_unsorted.parquet"
-    train_path = output_dir / "train.parquet"
+    unsorted_train_path = split_output_dir / "_train_unsorted.parquet"
+    train_path = split_output_dir / "train.parquet"
 
     encoder.transform(train).sink_parquet(
         unsorted_train_path,
@@ -72,7 +73,7 @@ def prepare_collaborative_data(
     _shuffle_parquet(
         input_path=unsorted_train_path,
         output_path=train_path,
-        temp_dir=output_dir / "_duckdb_tmp",
+        temp_dir=split_output_dir / "_duckdb_tmp",
         seed=shuffle_seed,
     )
 
@@ -85,7 +86,7 @@ def prepare_collaborative_data(
         "test": test,
     }.items():
         encoder.transform(split).sink_parquet(
-            output_dir / f"{name}.parquet",
+            split_output_dir / f"{name}.parquet",
             compression="zstd",
         )
 

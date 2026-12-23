@@ -18,3 +18,6 @@ __pycache__/
 
 # Environment
 .env
+
+# Personal Workspace
+notebooks_implementation/

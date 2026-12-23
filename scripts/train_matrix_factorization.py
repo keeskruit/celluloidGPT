@@ -5,12 +5,12 @@ from celluloidgpt.data.dataset import RatingsDataset
 
 
 train_dataset = RatingsDataset(
-    parquet_path="../data/processed/collaborative/train.parquet",
+    parquet_path="../data/processed/splits/train.parquet",
     batch_size=1024,
 )
 
 validation_dataset = RatingsDataset(
-    parquet_path="../data/processed/collaborative/validation.parquet",
+    parquet_path="../data/processed/splits/validation.parquet",
     batch_size=1024,
 )
 

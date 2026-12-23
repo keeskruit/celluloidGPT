@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import DataLoader
 from celluloidgpt.data.dataset import BPRTripletDataset
-from celluloidgpt.models.bpr import BPRMatrixFactorization, bpr_loss
+from celluloidgpt.models.bpr import BPRMatrixFactorization, BiasedBPRMatrixFactorization, bpr_loss
 
 
 def _run_epoch(
@@ -13,6 +13,7 @@ def _run_epoch(
     device: torch.device,
     reg_weight: float,
     optimizer: torch.optim.SparseAdam | None = None,
+    dense_optimizer: torch.optim.Adam | None = None,
 ) -> dict[str, float]:
     """Run one training or validation epoch."""
 
@@ -28,7 +29,10 @@ def _run_epoch(
         user_ids = user_ids.to(device)
         positive_ids = positive_ids.to(device)
         negative_ids = negative_ids.to(device)
-        if training: optimizer.zero_grad(set_to_none=True)
+        if training: 
+            optimizer.zero_grad(set_to_none=True)
+            if dense_optimizer is not None:
+                dense_optimizer.zero_grad(set_to_none=True)
         with torch.set_grad_enabled(training):
             positive_scores, negative_scores, reg_loss = model(
                 user_ids,
@@ -46,9 +50,10 @@ def _run_epoch(
             if training:
                 loss.backward()
                 optimizer.step()
+                if dense_optimizer is not None:
+                    dense_optimizer.step()
 
         batch_size = user_ids.size(0)
-
         total_loss += loss.item() * batch_size
         total_correct += (positive_scores > negative_scores).sum().item()
         total_score_difference += (positive_scores - negative_scores).sum().item()
@@ -119,6 +124,17 @@ def train_bpr(
         lr=learning_rate,
     )
 
+    dense_parameters = [
+        parameter
+        for name, parameter in model.named_parameters()
+        if name in {
+            "user_biases.weight",
+            "film_biases.weight",
+            "global_bias",
+        }
+    ]
+    dense_optimizer = torch.optim.Adam(dense_parameters, lr=learning_rate) if dense_parameters else None
+
     checkpoint_path = Path(checkpoint_path)
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -136,6 +152,7 @@ def train_bpr(
             device=device,
             reg_weight=reg_weight,
             optimizer=optimizer,
+            dense_optimizer=dense_optimizer,
         )
 
         validation_metrics = _run_epoch(
