@@ -10,34 +10,54 @@ from torch.utils.data import Dataset, IterableDataset
 
 
 class RatingsDataset(IterableDataset):
-    """Stream user-film rating interactions from Parquet in batches."""
+    """Stream user-film rating interactions from Parquet in shuffled batches."""
 
     def __init__(
         self,
         parquet_path: str | Path,
         batch_size: int = 1024,
         read_batch_size: int = 100_000,
+        shuffle: bool = False,
+        seed: int = 42,
     ) -> None:
         super().__init__()
+        if batch_size <= 0 or read_batch_size <= 0: raise ValueError("batch_size and read_batch_size must be positive.")
+        if seed < 0:                                raise ValueError("seed must be non-negative.")
 
-        if batch_size <= 0 or read_batch_size <= 0: raise ValueError("batch_size must be positive.")
         self.parquet_path = Path(parquet_path)
         self.batch_size = batch_size
         self.read_batch_size = read_batch_size
-        if not self.parquet_path.is_file(): raise FileNotFoundError(self.parquet_path)
+        self.shuffle = shuffle
+        self.seed = seed
+        self.epoch = 0
+
+        if not self.parquet_path.is_file():         raise FileNotFoundError(self.parquet_path)
+
+    def set_epoch(self, epoch: int) -> None:
+        """Set the epoch used to generate a deterministic shuffle order."""
+        if epoch < 0:                               raise ValueError("epoch must be non-negative.")
+        self.epoch = epoch
 
     def __iter__(
         self,
     ) -> Iterator[tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
         """Read Parquet data and yield model-sized tensor batches."""
         parquet_file = pq.ParquetFile(self.parquet_path)
+        generator = torch.Generator()
+        generator.manual_seed(self.seed + self.epoch)
         for batch in parquet_file.iter_batches(
             batch_size=self.read_batch_size,
             columns=["user_id", "film_idx", "rating"],
         ):
             user_ids = torch.from_numpy(batch.column("user_id").to_numpy().astype("int64", copy=True))
             film_ids = torch.from_numpy(batch.column("film_idx").to_numpy().astype("int64", copy=True))
-            ratings = torch.from_numpy(batch.column("rating").to_numpy().astype("float32", copy=True))            
+            ratings = torch.from_numpy(batch.column("rating").to_numpy().astype("float32", copy=True))
+            if self.shuffle:
+                permutation = torch.randperm(len(ratings), generator=generator)
+                user_ids = user_ids[permutation]
+                film_ids = film_ids[permutation]
+                ratings = ratings[permutation]
+
             for start in range(0, len(ratings), self.batch_size):
                 end = start + self.batch_size
                 yield (

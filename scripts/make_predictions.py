@@ -1,6 +1,6 @@
 from celluloidgpt.evaluation.predict import predict_interactions
 from celluloidgpt.models.matrix_factorization import MatrixFactorization
-from celluloidgpt.models.bpr import BPRMatrixFactorization, BiasedBPRMatrixFactorization
+from archive.bpr import BPRMatrixFactorization, BiasedBPRMatrixFactorization
 import torch
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 

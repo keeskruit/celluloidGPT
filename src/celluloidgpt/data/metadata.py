@@ -15,10 +15,10 @@ UNK_TOKEN_ID = 1
 # The order here also determines the field IDs.
 FIELD_CONFIG = {
     "directors":    {"min_frequency": 5, "max_items": 3},
-    "actors":       {"min_frequency": 10, "max_items": 48},
-    "studios":      {"min_frequency": 5, "max_items": 9},
-    "countries":    {"min_frequency": 1, "max_items": 4},
-    "languages":    {"min_frequency": 1, "max_items": 4},
+    "actors":       {"min_frequency": 10, "max_items": 12},
+    "studios":      {"min_frequency": 5, "max_items": 5},
+    "countries":    {"min_frequency": 1, "max_items": 3},
+    "languages":    {"min_frequency": 1, "max_items": 3},
     "genres":       {"min_frequency": 1, "max_items": 5},
     "themes":       {"min_frequency": 1, "max_items": 5},
     "mini_themes":  {"min_frequency": 1, "max_items": 5},
