@@ -173,6 +173,7 @@ dependencies = [
     { name = "seaborn" },
     { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
     { name = "torch", version = "2.16.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "sys_platform == 'win32'" },
+    { name = "tqdm" },
 ]
 
 [package.dev-dependencies]
@@ -199,6 +200,7 @@ requires-dist = [
     { name = "seaborn", specifier = ">=0.13.2" },
     { name = "torch", marker = "sys_platform != 'win32'", specifier = ">=2.16.0" },
     { name = "torch", marker = "sys_platform == 'win32'", specifier = ">=2.16.0", index = "https://download.pytorch.org/whl/cu132" },
+    { name = "tqdm", specifier = ">=4.70.2" },
 ]
 
 [package.metadata.requires-dev]

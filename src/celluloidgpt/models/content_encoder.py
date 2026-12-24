@@ -82,7 +82,7 @@ class ContentEncoder(nn.Module):
         cls_tokens = self.cls_token.expand(batch_size, -1, -1)
         embeddings = torch.cat([cls_tokens, embeddings], dim=1)
         # True indicates a position that the Transformer must ignore.
-        padding_mask = torch.cat([torch.zeros(batch_size, 1, dtype=torch.bool, device=attention_mask.device), attention_mask], dim=1)
+        padding_mask = torch.cat([torch.zeros(batch_size, 1, dtype=torch.bool, device=attention_mask.device), ~attention_mask], dim=1)
         # Encode the metadata sequence.
         encoded = self.transformer(embeddings, src_key_padding_mask=padding_mask)
         # The CLS position aggregates information from the metadata.

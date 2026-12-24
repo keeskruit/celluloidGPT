@@ -1,8 +1,9 @@
-
+# src/celluloidgpt/data/prepare.py
 """Prepare encoded collaborative filtering datasets."""
 from pathlib import Path
 import duckdb
 import polars as pl
+import numpy as np
 from celluloidgpt.data.encode import FilmEncoder
 PROJECT_ROOT = Path(__file__).parent.parent.parent.parent
 
@@ -258,3 +259,85 @@ def prepare_bpr_triplets(
     finally:
         connection.close()
     return output_path
+
+
+def prepare_content_distillation_data(
+    metadata_path: str | Path,
+    teacher_embeddings: np.ndarray,
+    train_output_path: str | Path,
+    validation_output_path: str | Path,
+    validation_fraction: float = 0.1,
+    seed: int = 42,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Prepare film metadata and MF embeddings for distillation."""
+    if not 0 < validation_fraction < 1: raise ValueError("validation_fraction must be between 0 and 1.")
+
+    teacher_embeddings = np.asarray(teacher_embeddings, dtype=np.float32)
+    if teacher_embeddings.ndim != 2: raise ValueError("teacher_embeddings must have shape [num_films, embedding_dim].")
+    if not np.isfinite(teacher_embeddings).all(): raise ValueError("Teacher embeddings contain non-finite values.")
+
+    metadata_path = Path(metadata_path)
+    train_output_path = Path(train_output_path)
+    validation_output_path = Path(validation_output_path)
+    if not metadata_path.is_file(): raise FileNotFoundError(metadata_path)
+
+    metadata = pl.read_parquet(metadata_path)
+    required_columns = {"film_idx", "token_ids", "field_ids", "year", "runtime"}
+    missing_columns = required_columns - set(metadata.columns)
+    if missing_columns: raise ValueError(f"Missing metadata columns: {sorted(missing_columns)}")
+
+    # Sort and validate the film mapping.
+    metadata = metadata.sort("film_idx")
+    if metadata["film_idx"].n_unique() != metadata.height: raise ValueError("Duplicate film_idx values found.")
+    num_films = metadata.height
+    embedding_dim = teacher_embeddings.shape[1]
+    if num_films != teacher_embeddings.shape[0]: raise ValueError(f"Metadata contains {num_films} films, but teacher embeddings contain {teacher_embeddings.shape[0]}.")
+    expected_film_ids = np.arange(num_films)
+    if not np.array_equal(metadata["film_idx"].to_numpy(), expected_film_ids): raise ValueError("film_idx values must be contiguous and start at zero.")
+
+    # Create a film-indexed teacher embedding table.
+    teacher_data = pl.DataFrame(
+        {
+            "film_idx": pl.Series(
+                "film_idx",
+                expected_film_ids,
+                dtype=pl.UInt32,
+            ),
+            "teacher_embedding": pl.Series(
+                "teacher_embedding",
+                teacher_embeddings,
+                dtype=pl.Array(pl.Float32, embedding_dim),
+            ),
+        }
+    )
+
+    # Align metadata and teacher embeddings by film_idx.
+    combined = (
+        metadata
+        .join(
+            teacher_data,
+            on="film_idx",
+            how="left",
+        )
+        .sort("film_idx")
+    )
+
+    if combined["teacher_embedding"].null_count() > 0: raise ValueError("Some films have no corresponding teacher embedding.")
+
+    # Create a deterministic, random film-level split.
+    rng = np.random.default_rng(seed)
+    num_validation = round(num_films * validation_fraction)
+    validation_indices = rng.choice(num_films, size=num_validation, replace=False)
+    validation_mask = np.zeros(num_films, dtype=bool)
+    validation_mask[validation_indices] = True
+
+    combined = combined.with_columns(pl.Series("_is_validation", validation_mask))
+    train = (combined.filter(~pl.col("_is_validation")).drop("_is_validation"))
+    validation = (combined.filter(pl.col("_is_validation")).drop("_is_validation"))
+
+    # Save the prepared datasets.
+    train_output_path.parent.mkdir(parents=True, exist_ok=True)
+    validation_output_path.parent.mkdir(parents=True, exist_ok=True)
+    train.write_parquet(train_output_path)
+    validation.write_parquet(validation_output_path)
+    return train, validation
